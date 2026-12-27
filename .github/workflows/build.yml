@@ -1,0 +1,39 @@
+name: Build TomorrowHelmet
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.2.1'
+      - name: Separar arquivo
+        run: |
+          SRC=$(grep -rl --exclude-dir=.git --exclude-dir=.github '^package br.com.tomorrow' . | head -n 1 || true)
+          if [ -z "$SRC" ]; then echo "Codigo nao encontrado"; exit 1; fi
+          P=/tmp/p
+          J=$P/src/main/java/br/com/tomorrow
+          R=$P/src/main/resources
+          mkdir -p $J $R
+          tr -d '\r' < "$SRC" | awk -v p=$P -v r=$R -v j=$J '
+            /^rootProject\.name/ {f=p"/settings.gradle"}
+            /^plugins[ \t]*\{/ {f=p"/build.gradle"}
+            /^name: TomorrowHelmet/ {f=r"/plugin.yml"}
+            /^package / {f=j"/parte" (++n) ".tmp"}
+            f {print > f}'
+          for t in $J/*.tmp; do
+            C=$(sed -nE 's/^(public )?(final )?class ([A-Za-z0-9_]+).*/\3/p' "$t" | head -n 1)
+            mv "$t" "$J/$C.java"
+          done
+          ls $J
+          sed -i 's/26\.3-R0\.1-SNAPSHOT/26.3.build.+/' $P/build.gradle
+      - run: gradle -p /tmp/p clean build --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TomorrowHelmet
+          path: /tmp/p/build/libs/*.jar
