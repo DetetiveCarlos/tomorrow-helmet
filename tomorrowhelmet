@@ -1,0 +1,449 @@
+rootProject.name = 'TomorrowHelmet'
+
+plugins {
+    id 'java'
+}
+
+group = 'br.com.tomorrow'
+version = '1.0.0'
+
+repositories {
+    mavenCentral()
+
+    maven {
+        name = 'papermc'
+        url = 'https://repo.papermc.io/repository/maven-public/'
+    }
+}
+
+dependencies {
+    compileOnly 'io.papermc.paper:paper-api:26.3-R0.1-SNAPSHOT'
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+name: TomorrowHelmet
+version: 1.0.0
+main: br.com.tomorrow.TomorrowHelmet
+api-version: '26.3'
+author: Tomorrow
+
+commands:
+  tomorrow:
+    description: Gerencia o Capacete do Amanhã
+    usage: /tomorrow helmet <player> <quantidade>
+    permission: tomorrow.helmet
+
+permissions:
+  tomorrow.helmet:
+    description: Permite entregar o Capacete do Amanhã
+    default: op
+
+package br.com.tomorrow;
+
+import org.bukkit.plugin.java.JavaPlugin;
+
+public final class TomorrowHelmet extends JavaPlugin {
+
+    private HelmetManager helmetManager;
+
+    @Override
+    public void onEnable() {
+
+        helmetManager = new HelmetManager(this);
+
+        getServer().getPluginManager().registerEvents(
+                new HelmetListener(helmetManager),
+                this
+        );
+
+        TomorrowCommand command = new TomorrowCommand(helmetManager);
+
+        getCommand("tomorrow").setExecutor(command);
+        getCommand("tomorrow").setTabCompleter(command);
+
+        helmetManager.startPurificationTask();
+
+        getLogger().info("Tomorrow Helmet ativado!");
+    }
+
+    @Override
+    public void onDisable() {
+        getLogger().info("Tomorrow Helmet desativado!");
+    }
+}
+
+package br.com.tomorrow;
+
+import org.bukkit.Bukkit;
+import org.bukkit.Color;
+import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
+import org.bukkit.entity.Player;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.LeatherArmorMeta;
+import org.bukkit.persistence.PersistentDataType;
+import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.potion.PotionEffectType;
+
+public class HelmetManager {
+
+    private final JavaPlugin plugin;
+    private final NamespacedKey helmetKey;
+
+    private static final String HELMET_ID = "Tomorrow_helmet";
+
+    public HelmetManager(JavaPlugin plugin) {
+        this.plugin = plugin;
+        this.helmetKey = new NamespacedKey(plugin, "item_id");
+    }
+
+    public ItemStack createHelmet(int amount) {
+
+        ItemStack helmet = new ItemStack(
+                Material.LEATHER_HELMET,
+                amount
+        );
+
+        LeatherArmorMeta meta =
+                (LeatherArmorMeta) helmet.getItemMeta();
+
+        meta.setDisplayName("§6Capacete do Amanhã");
+
+        meta.setColor(Color.fromRGB(255, 128, 0));
+
+        meta.setUnbreakable(true);
+
+        meta.getPersistentDataContainer().set(
+                helmetKey,
+                PersistentDataType.STRING,
+                HELMET_ID
+        );
+
+        helmet.setItemMeta(meta);
+
+        return helmet;
+    }
+
+    public boolean isTomorrowHelmet(ItemStack item) {
+
+        if (item == null || item.getType() != Material.LEATHER_HELMET) {
+            return false;
+        }
+
+        if (!(item.getItemMeta() instanceof LeatherArmorMeta meta)) {
+            return false;
+        }
+
+        String id = meta.getPersistentDataContainer().get(
+                helmetKey,
+                PersistentDataType.STRING
+        );
+
+        return HELMET_ID.equals(id);
+    }
+
+    public boolean hasHelmetEquipped(Player player) {
+
+        return isTomorrowHelmet(
+                player.getInventory().getHelmet()
+        );
+    }
+
+    public void purify(Player player) {
+
+        if (!hasHelmetEquipped(player)) {
+            return;
+        }
+
+        player.getActivePotionEffects().forEach(effect -> {
+
+            if (effect.getType().getEffectCategory()
+                    == PotionEffectType.Category.HARMFUL) {
+
+                player.removePotionEffect(effect.getType());
+            }
+        });
+    }
+
+    public void startPurificationTask() {
+
+        Bukkit.getScheduler().runTaskTimer(
+                plugin,
+                () -> {
+
+                    for (Player player : Bukkit.getOnlinePlayers()) {
+
+                        if (hasHelmetEquipped(player)) {
+                            purify(player);
+                        }
+                    }
+
+                },
+                0L,
+                10L
+        );
+    }
+}
+
+package br.com.tomorrow;
+
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
+import org.bukkit.event.entity.EntityPotionEffectEvent;
+import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerRespawnEvent;
+import org.bukkit.potion.PotionEffectType;
+
+public class HelmetListener implements Listener {
+
+    private final HelmetManager helmetManager;
+
+    public HelmetListener(HelmetManager helmetManager) {
+        this.helmetManager = helmetManager;
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onPotionEffect(EntityPotionEffectEvent event) {
+
+        if (!(event.getEntity() instanceof Player player)) {
+            return;
+        }
+
+        if (!helmetManager.hasHelmetEquipped(player)) {
+            return;
+        }
+
+        if (event.getNewEffect() == null) {
+            return;
+        }
+
+        if (event.getNewEffect().getType().getEffectCategory()
+                == PotionEffectType.Category.HARMFUL) {
+
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler
+    public void onJoin(PlayerJoinEvent event) {
+
+        helmetManager.purify(event.getPlayer());
+    }
+
+    @EventHandler
+    public void onRespawn(PlayerRespawnEvent event) {
+
+        Player player = event.getPlayer();
+
+        player.getScheduler().runDelayed(
+                helmetManagerPlugin(),
+                task -> helmetManager.purify(player),
+                null,
+                1L
+        );
+    }
+
+    private org.bukkit.plugin.Plugin helmetManagerPlugin() {
+        return org.bukkit.plugin.java.JavaPlugin.getProvidingPlugin(
+                HelmetManager.class
+        );
+    }
+}
+
+package br.com.tomorrow;
+
+import org.bukkit.Bukkit;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandExecutor;
+import org.bukkit.command.CommandSender;
+import org.bukkit.command.TabCompleter;
+import org.bukkit.entity.Player;
+
+import java.util.ArrayList;
+import java.util.List;
+
+public class TomorrowCommand implements CommandExecutor, TabCompleter {
+
+    private final HelmetManager helmetManager;
+
+    public TomorrowCommand(HelmetManager helmetManager) {
+        this.helmetManager = helmetManager;
+    }
+
+    @Override
+    public boolean onCommand(
+            CommandSender sender,
+            Command command,
+            String label,
+            String[] args
+    ) {
+
+        if (!sender.hasPermission("tomorrow.helmet")) {
+            sender.sendMessage("§cVocê não tem permissão para executar este comando!");
+            return true;
+        }
+
+        if (args.length != 3 || !args[0].equalsIgnoreCase("helmet")) {
+            sender.sendMessage("§eUso: /tomorrow helmet <player> <quantidade>");
+            return true;
+        }
+
+        Player target = Bukkit.getPlayerExact(args[1]);
+
+        if (target == null) {
+            sender.sendMessage("§cJogador não encontrado ou offline!");
+            return true;
+        }
+
+        int amount;
+
+        try {
+            amount = Integer.parseInt(args[2]);
+        } catch (NumberFormatException exception) {
+            sender.sendMessage("§cQuantidade inválida!");
+            return true;
+        }
+
+        if (amount < 1 || amount > 2304) {
+            sender.sendMessage("§cA quantidade deve estar entre 1 e 2304!");
+            return true;
+        }
+
+        var helmet = helmetManager.createHelmet(amount);
+
+        var leftovers = target.getInventory().addItem(helmet);
+
+        leftovers.values().forEach(item ->
+                target.getWorld().dropItemNaturally(
+                        target.getLocation(),
+                        item
+                )
+        );
+
+        sender.sendMessage(
+                "§aVocê entregou §e" + amount
+                + " §aCapacete(s) do Amanhã para §e"
+                + target.getName() + "§a!"
+        );
+
+        target.sendMessage(
+                "§6Você recebeu " + amount
+                + " Capacete(s) do Amanhã!"
+        );
+
+        return true;
+    }
+
+    @Override
+    public List<String> onTabComplete(
+            CommandSender sender,
+            Command command,
+            String alias,
+            String[] args
+    ) {
+
+        List<String> suggestions = new ArrayList<>();
+
+        if (!sender.hasPermission("tomorrow.helmet")) {
+            return suggestions;
+        }
+
+        if (args.length == 1) {
+
+            if ("helmet".startsWith(args[0].toLowerCase())) {
+                suggestions.add("helmet");
+            }
+
+        } else if (args.length == 2
+                && args[0].equalsIgnoreCase("helmet")) {
+
+            for (Player player : Bukkit.getOnlinePlayers()) {
+
+                if (player.getName().toLowerCase()
+                        .startsWith(args[1].toLowerCase())) {
+
+                    suggestions.add(player.getName());
+                }
+            }
+
+        } else if (args.length == 3
+                && args[0].equalsIgnoreCase("helmet")) {
+
+            for (String quantity : List.of("1", "2", "4", "8")) {
+
+                if (quantity.startsWith(args[2])) {
+                    suggestions.add(quantity);
+                }
+            }
+        }
+
+        return suggestions;
+    }
+}
+
+package br.com.tomorrow;
+
+import org.bukkit.Bukkit;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
+import org.bukkit.event.entity.EntityPotionEffectEvent;
+import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerRespawnEvent;
+import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.potion.PotionEffectType;
+
+public class HelmetListener implements Listener {
+
+    private final HelmetManager helmetManager;
+    private final JavaPlugin plugin;
+
+    public HelmetListener(HelmetManager helmetManager) {
+        this.helmetManager = helmetManager;
+        this.plugin = JavaPlugin.getProvidingPlugin(
+                HelmetListener.class
+        );
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onPotionEffect(EntityPotionEffectEvent event) {
+
+        if (!(event.getEntity() instanceof Player player)) return;
+        if (!helmetManager.hasHelmetEquipped(player)) return;
+        if (event.getNewEffect() == null) return;
+
+        if (event.getNewEffect().getType().getEffectCategory()
+                == PotionEffectType.Category.HARMFUL) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler
+    public void onJoin(PlayerJoinEvent event) {
+        helmetManager.purify(event.getPlayer());
+    }
+
+    @EventHandler
+    public void onRespawn(PlayerRespawnEvent event) {
+
+        Player player = event.getPlayer();
+
+        Bukkit.getScheduler().runTaskLater(
+                plugin,
+                () -> helmetManager.purify(player),
+                1L
+        );
+    }
+}
